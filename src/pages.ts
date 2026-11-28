@@ -549,7 +549,7 @@ export function notReceived(asked: readonly Scope[]): string {
 <li>${
     asked.length === 0
       ? "Your name, an e-mail address, a picture: nothing about you."
-      : "Anything you did not tick on the server&#39;s page, and anything this site did not ask for."
+      : "Anything you chose to keep on the server&#39;s page, and anything this site did not ask for."
   }</li>
 <li>The name and the icon of the identity you chose: they are yours, they stay on the server.</li>
 <li>Anything about your account, your passkeys or your other identities.</li>
