@@ -8,7 +8,26 @@
   // Only the custom domain serves the site.
   "workers_dev": false,
   "preview_urls": false,
-  "routes": [{ "pattern": "demo.brig.id", "custom_domain": true }],
+  "routes": [
+    { "pattern": "demo.brig.id", "custom_domain": true },
+    // Pull requests are published at pr-<number>.demo-preview.brig.id
+    // (.github/workflows/preview.yml). A name of its own, never demo.brig.id
+    // or brig.id: enabling Previews on a name makes every name below it a
+    // Preview's, for the Workers of the zone.
+    {
+      "pattern": "demo-preview.brig.id",
+      "custom_domain": true,
+      "enabled": false,
+      "previews_enabled": true,
+    },
+  ],
+  // A Preview inherits nothing from above: its server is named again here,
+  // and its two secrets are made for it by scripts/preview-secrets.mjs.
+  "previews": {
+    "vars": {
+      "ISSUER": "https://helm.brig.id",
+    },
+  },
   // Static files are served by the platform; the Worker gets the rest.
   "assets": {
     "directory": "./public",

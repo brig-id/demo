@@ -775,3 +775,60 @@ test("values are escaped wherever they are shown", async () => {
   assert.equal(page.includes("<script>"), false);
   assert.match(page, /Hello, &lt;img/);
 });
+
+test("every answer says https only, and a host that is not the site's asks not to be indexed", async () => {
+  const online = await handle(new Request("https://demo.brig.id/"), env);
+  assert.equal(
+    online.headers.get("strict-transport-security"),
+    "max-age=63072000",
+  );
+  assert.equal(online.headers.get("x-robots-tag"), null);
+
+  const preview = await handle(
+    new Request("https://pr-7.demo-preview.brig.id/login", { method: "POST" }),
+    env,
+  );
+  assert.equal(
+    preview.headers.get("strict-transport-security"),
+    "max-age=63072000",
+  );
+  assert.equal(preview.headers.get("x-robots-tag"), "noindex, nofollow");
+
+  const local = await handle(new Request("http://localhost:8787/"), env);
+  assert.equal(local.headers.get("strict-transport-security"), null);
+});
+
+test("a Preview's secrets are the same at each push, and its key is one the site can use", async () => {
+  const { previewSecrets } = await import("../scripts/preview-secrets.ts");
+  const first = previewSecrets("pr-7", "seed");
+  assert.deepEqual(previewSecrets("pr-7", "seed"), first);
+  assert.notDeepEqual(previewSecrets("pr-8", "seed"), first);
+  assert.notDeepEqual(previewSecrets("pr-7", "other"), first);
+
+  const { loadClientKey } = await import("../src/client.ts");
+  const key = await loadClientKey(first.CLIENT_KEY);
+  assert.ok(key, "the derived key is a P-256 private JWK");
+  assert.equal(key.kid, "preview-pr-7");
+  // The public half is the private one's: a signature by one verifies with the other.
+  const data = new TextEncoder().encode("x");
+  const signature = await crypto.subtle.sign(
+    { name: "ECDSA", hash: "SHA-256" },
+    key.key,
+    data,
+  );
+  const publicKey = await crypto.subtle.importKey(
+    "jwk",
+    { kty: "EC", crv: "P-256", x: key.publicJwk.x, y: key.publicJwk.y },
+    { name: "ECDSA", namedCurve: "P-256" },
+    false,
+    ["verify"],
+  );
+  assert.ok(
+    await crypto.subtle.verify(
+      { name: "ECDSA", hash: "SHA-256" },
+      publicKey,
+      signature,
+      data,
+    ),
+  );
+});

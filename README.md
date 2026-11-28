@@ -76,6 +76,12 @@ the hour (a sign-in signed with the new key in the meantime makes them read it a
 **The address of the document cannot change**: the identifier a server gives each person is
 made from it.
 
+**Each pull request is published too**, at `https://pr-<number>.demo-preview.brig.id`
+(`.github/workflows/preview.yml`); the address is commented on the pull request and the
+Preview is deleted when it is closed. A Preview is another site for a server: another
+address, so another `client_id`, and a key and a cookie secret of its own, made for it by
+[`scripts/preview-secrets.ts`](scripts/preview-secrets.ts).
+
 **Against a server on this machine**, the documents cannot be used: a server reads them over
 https only. The site is then registered on the server, twice, the way an operator registers a
 site of their own:
