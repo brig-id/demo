@@ -73,12 +73,14 @@ async function chooseIdentity(page: Page, identity: string) {
   await expect(
     page.getByRole("heading", { name: /Continue to Shared Gardens/ }),
   ).toBeVisible();
-  await page.getByRole("radio", { name: identity }).check();
+  // The page never chooses an identity itself; what the chosen one gives
+  // shows only then, with the button that names it.
+  await page.getByRole("radio", { name: identity }).click();
   // Refused for going too fast ("Too many attempts"), the server's page says
   // so and stays: a person would press again.
   await expect(async () => {
     await page
-      .getByRole("button", { name: "Continue", exact: true })
+      .getByRole("button", { name: `Continue with ${identity}` })
       .click({ timeout: 2000 });
     await expect(page).toHaveURL(new RegExp(`^${DEMO}/`), { timeout: 3000 });
   }).toPass({ timeout: 40_000 });
@@ -130,8 +132,8 @@ test("the site meets an identity: one identifier per identity, stable, and nothi
   await page
     .getByRole("button", { name: "Sign in with another identity" })
     .click();
-  // The identity this site last met is offered first.
-  await expect(page.getByRole("radio", { name: "Personal" })).toBeChecked();
+  // Not even the identity this site last met is chosen for the person.
+  await expect(page.getByRole("radio", { checked: true })).toHaveCount(0);
   await chooseIdentity(page, "Work");
   await expect(
     page.getByRole("heading", { name: "You are signed in" }),
@@ -233,11 +235,19 @@ test("the forum asks for a username and an e-mail address: the person decides, a
   await virtualAuthenticator(context, page);
   await createAccount(page);
 
-  const asked = page.getByRole("group", { name: "Shared Gardens asks for" });
-  const next = page.getByRole("button", { name: "Continue", exact: true });
-  const username = asked.getByRole("checkbox", { name: /Username/ });
-  const email = asked.getByRole("checkbox", { name: /E-mail address/ });
-  const firstName = asked.getByRole("checkbox", { name: /First name/ });
+  // The server's page, once an identity is chosen: what the forum needs,
+  // shown and always sent, and what it would like, each with a switch.
+  const needed = page.getByRole("region", {
+    name: "This application needs it",
+  });
+  const optional = page.getByRole("region", { name: "You choose" });
+  const next = page.getByRole("button", { name: "Continue with Work" });
+  const share = (label: string) =>
+    optional.getByRole("switch", { name: `Share: ${label}` });
+  const choose = async (identity: string) => {
+    await page.getByRole("radio", { name: identity }).click();
+    await expect(page.locator(".chosen")).toContainText(identity);
+  };
   /** One line of what the forum says it knows. */
   const knows = (name: string) =>
     page.locator(".fact").filter({
@@ -258,14 +268,15 @@ test("the forum asks for a username and an e-mail address: the person decides, a
    * keeps the field, and a person would press again. */
   const addToIdentity = (label: string, value: string) =>
     expect(async () => {
-      await asked.getByLabel(`${label} of this identity`).fill(value);
-      await asked
-        .locator(".asked-row", { hasText: label })
-        .getByRole("button", { name: "Add to this identity" })
-        .click({ timeout: 2000 });
-      await expect(
-        asked.getByRole("checkbox", { name: new RegExp(label) }),
-      ).toBeVisible({ timeout: 3000 });
+      const row = page.locator(".asked-row", { hasText: label });
+      const field = page.getByLabel(`${label} of this identity`);
+      if ((await field.count()) > 0) {
+        await field.fill(value);
+        await row
+          .getByRole("button", { name: "Add to this identity" })
+          .click({ timeout: 2000 });
+      }
+      await expect(row.getByText(value)).toBeVisible({ timeout: 3000 });
     }).toPass({ timeout: 40_000 });
 
   // -- the forum, as anyone finds it ------------------------------------------------
@@ -273,22 +284,25 @@ test("the forum asks for a username and an e-mail address: the person decides, a
   await expect(page.getByText("A username", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Sign in with brig·id" }).click();
 
-  // The server's page lists what the forum asks, marked as its document says.
-  // The identity has none of it yet: the required username stops everything.
+  // The server's page shows what the forum asks only once an identity is
+  // chosen, sorted as its document says: one thing it needs, two it would
+  // like. The identity has none of it yet: the username stops everything.
   await expect(page).toHaveURL(new RegExp(`^${SERVER}/continue/`));
-  await page.getByRole("radio", { name: "Work" }).check();
-  await expect(asked.locator(".asked-row")).toHaveCount(3);
-  await expect(asked.getByText("Required", { exact: true })).toHaveCount(1);
+  await expect(page.locator(".asked-row")).toHaveCount(0);
+  await choose("Work");
+  await expect(needed.locator(".asked-row")).toHaveCount(1);
+  await expect(optional.locator(".asked-row")).toHaveCount(2);
   await expect(next).toBeDisabled();
   await addToIdentity("Username", "ada_l");
-  await expect(username).not.toBeChecked();
+  // What the forum needs is not a choice: no switch, and the way opens.
+  await expect(needed.getByRole("switch")).toHaveCount(0);
+  await expect(next).toBeEnabled();
   await addToIdentity("E-mail address", "ada@work.example");
   await addToIdentity("First name", "Ada");
 
-  // -- everything accepted ---------------------------------------------------------
-  await username.check();
-  await email.check();
-  await firstName.check();
+  // -- everything shared: what is optional is, unless turned off -----------------
+  await expect(share("E-mail address")).toBeChecked();
+  await expect(share("First name")).toBeChecked();
   await proceed();
   await expect(page).toHaveURL(`${DEMO}/`);
   await expect(
@@ -326,15 +340,16 @@ test("the forum asks for a username and an e-mail address: the person decides, a
   );
   const withEverything = (await identifier(page).textContent())!;
 
-  // -- the required attribute refused: no sign-in ------------------------------------
+  // -- what the forum needs cannot be kept back: the way out is to refuse ----------
   await page.goto("/");
   await again.click();
-  await username.uncheck();
-  await expect(next).toBeDisabled();
+  await choose("Work");
+  await expect(needed.getByText("ada_l")).toBeVisible();
+  await expect(needed.getByRole("switch")).toHaveCount(0);
   // Refused for going too fast, the server's page says so and stays.
   await expect(async () => {
     await page
-      .getByRole("button", { name: /Cancel and go back to/ })
+      .getByRole("button", { name: /Refuse and go back to/ })
       .click({ timeout: 2000 });
     await expect(page).toHaveURL(new RegExp(`^${DEMO}/`), { timeout: 3000 });
   }).toPass({ timeout: 40_000 });
@@ -365,23 +380,20 @@ test("the forum asks for a username and an e-mail address: the person decides, a
 
   await page.goto("/");
   await again.click();
-  await expect(asked.getByText("ada@new.example")).toBeVisible();
-  // The acceptance was for the old address: it is not ticked. The username
-  // did not change, and stays accepted.
-  await expect(email).not.toBeChecked();
-  await expect(username).toBeChecked();
-  await email.check();
+  await choose("Work");
+  // The page shows the address as it is now, before it goes.
+  await expect(optional.getByText("ada@new.example")).toBeVisible();
+  await expect(share("E-mail address")).toBeChecked();
   await proceed();
   await expect(knows("E-mail address")).toContainText("ada@new.example");
 
   // -- an optional attribute refused: signed in all the same -----------------------
   await page.goto("/");
   await again.click();
-  await expect(page.getByRole("radio", { name: "Work" })).toBeChecked();
-  // What was accepted is remembered, with its values.
-  await expect(username).toBeChecked();
-  await expect(email).toBeChecked();
-  await email.uncheck();
+  await choose("Work");
+  await share("E-mail address").click();
+  await expect(share("E-mail address")).not.toBeChecked();
+  await expect(optional.getByText("ada@new.example")).toHaveCount(0);
   await proceed();
   await expect(page).toHaveURL(`${DEMO}/`);
   await expect(
@@ -401,15 +413,12 @@ test("the forum asks for a username and an e-mail address: the person decides, a
   await page.getByLabel(/A username and a first name/).check();
   await page.getByLabel(/An e-mail address/).check();
   await page.getByRole("button", { name: "Sign in with brig·id" }).click();
-  await page.getByRole("radio", { name: "Work" }).check();
-  const inBrowser = page.getByRole("group", {
-    name: "Shared Gardens (in the browser) asks for",
-  });
-  await expect(
-    inBrowser.getByRole("checkbox", { name: /Username/ }),
-  ).not.toBeChecked();
-  await inBrowser.getByRole("checkbox", { name: /Username/ }).check();
-  await inBrowser.getByRole("checkbox", { name: /E-mail address/ }).check();
+  await choose("Work");
+  // Nothing decided for this application yet: the e-mail address refused to
+  // the forum is shared here unless turned off, and so is the first name.
+  await expect(needed.getByText("ada_l")).toBeVisible();
+  await expect(share("E-mail address")).toBeChecked();
+  await share("First name").click();
   await proceed();
   await expect(page).toHaveURL(`${DEMO}/browser/`);
   await expect(came("Username")).toContainText("ada_l");
