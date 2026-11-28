@@ -181,10 +181,36 @@ async function form(request: Request): Promise<URLSearchParams> {
   }
 }
 
+/** Where the site is online. Anywhere else (a pull request's Preview, a
+ * developer's machine) it asks search engines to stay away. */
+export const PRODUCTION_HOST = "demo.brig.id";
+
+/** The site's answer to a request, with the headers every answer carries. */
 export async function handle(
   request: Request,
   env: Env,
   deps: Deps = {},
+): Promise<Response> {
+  const response = await respond(request, env, deps);
+  const url = new URL(request.url);
+  const headers = new Headers(response.headers);
+  // Over https only: a browser ignores it over http, where a developer's
+  // machine serves the site.
+  if (url.protocol === "https:")
+    headers.set("strict-transport-security", "max-age=63072000");
+  if (url.hostname !== PRODUCTION_HOST)
+    headers.set("x-robots-tag", "noindex, nofollow");
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
+async function respond(
+  request: Request,
+  env: Env,
+  deps: Deps,
 ): Promise<Response> {
   const url = new URL(request.url);
   const now = deps.now?.() ?? Math.floor(Date.now() / 1000);
