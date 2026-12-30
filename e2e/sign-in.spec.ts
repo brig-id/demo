@@ -67,6 +67,20 @@ async function createAccount(page: Page) {
   ]);
 }
 
+/** On the server's page: the identity this site already met comes first, as a
+ * button that continues at once. The others are to be picked. */
+async function pick(
+  page: Page,
+  identity: string,
+  alreadyMet: () => Promise<void>,
+) {
+  const radio = page.getByRole("radio", { name: identity });
+  const known = page.getByRole("button", { name: `Continue with ${identity}` });
+  await expect(radio.or(known)).toBeVisible();
+  if (await radio.isVisible()) await radio.click();
+  else await alreadyMet();
+}
+
 /** On the server's page: choose `identity` and go back to the site. */
 async function chooseIdentity(page: Page, identity: string) {
   await expect(page).toHaveURL(new RegExp(`^${SERVER}/continue/`));
@@ -74,8 +88,9 @@ async function chooseIdentity(page: Page, identity: string) {
     page.getByRole("heading", { name: /Continue to Shared Gardens/ }),
   ).toBeVisible();
   // The page never chooses an identity itself; what the chosen one gives
-  // shows only then, with the button that names it.
-  await page.getByRole("radio", { name: identity }).click();
+  // shows only then, with the button that names it. One this site already
+  // met has that button from the start.
+  await pick(page, identity, async () => {});
   // Refused for going too fast ("Too many attempts"), the server's page says
   // so and stays: a person would press again.
   await expect(async () => {
@@ -244,8 +259,21 @@ test("the forum asks for a username and an e-mail address: the person decides, a
   const next = page.getByRole("button", { name: "Continue with Work" });
   const share = (label: string) =>
     optional.getByRole("switch", { name: `Share: ${label}` });
+  // An identity the forum already met continues at once; here the test wants
+  // to see what it gives. A value that changed since is shown by the button
+  // that continues; otherwise the link beside it shows the rest.
   const choose = async (identity: string) => {
-    await page.getByRole("radio", { name: identity }).click();
+    await pick(page, identity, async () => {
+      const change = page.getByRole("button", {
+        name: `Change what is shared (${identity})`,
+      });
+      if (await change.isVisible()) await change.click();
+      else {
+        await page
+          .getByRole("button", { name: `Continue with ${identity}` })
+          .click();
+      }
+    });
     await expect(page.locator(".chosen")).toContainText(identity);
   };
   /** One line of what the forum says it knows. */
